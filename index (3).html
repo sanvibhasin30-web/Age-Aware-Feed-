@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A Feed That Grows Up With You</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{font-family:system-ui,sans-serif;background:#0e1a2c;color:#14213d;margin:0;padding:16px}
+main{max-width:430px;margin:auto;background:#fff;border-radius:20px;padding:20px}
+h1{font-size:1.35rem;margin:0 0 4px}h2{font-size:1.1rem}
+input,button{font:inherit;padding:12px;width:100%;margin:6px 0;border-radius:10px;border:1px solid #ccd}
+button{background:#0f766e;color:#fff;border:0;cursor:pointer}
+button.alt{background:#e8ecf3;color:#14213d}
+.note{font-size:.85rem;color:#555}
+.post{border-radius:14px;padding:14px;margin:10px 0;background:#f1f4f9;border-left:6px solid var(--c)}
+.post b{display:block}.post small{color:#555}
+.done{text-align:center;padding:16px;background:#e6f4f1;border-radius:14px}
+progress{width:100%;height:12px;accent-color:#0f766e}
+#msg{color:#b4401e}
+</style>
+</head>
+<body>
+<main>
+<h1>🌱 A Feed That Grows Up With You</h1>
+<p class="note">Demo prototype with sample posts.</p>
+
+<section id="setup" hidden>
+  <h2>Parent setup</h2>
+  <input type="password" id="pin" placeholder="Parent PIN (min 4)" autocomplete="new-password">
+  <p class="note">A different password for each age band. Tell your child only their own.</p>
+  <div id="fields"></div>
+  <button id="save">Save</button>
+</section>
+
+<section id="ageStep" hidden>
+  <label>Date of birth (saved once)<input type="date" id="dob"></label>
+  <button id="next">Continue</button>
+</section>
+
+<section id="login" hidden>
+  <p id="who"></p>
+  <input type="password" id="pass" placeholder="Password" autocomplete="off">
+  <button id="open">Open my feed</button>
+  <button class="alt" data-parent>Parent area</button>
+</section>
+
+<section id="feedStep" hidden>
+  <h2 id="title"></h2>
+  <p id="time"></p><progress id="bar"></progress>
+  <p class="note" id="grow"></p>
+  <div id="feed"></div>
+  <button id="skip">Demo: add 10 minutes</button>
+  <button class="alt" id="out">Log out</button>
+</section>
+
+<section id="parent" hidden>
+  <h2>Parent area</h2>
+  <p id="report"></p>
+  <button id="extra">Give 15 extra minutes today</button>
+  <button class="alt" id="redob">Change date of birth</button>
+  <button class="alt" id="back">Back</button>
+</section>
+
+<p id="msg" role="alert"></p>
+</main>
+<script>
+const BANDS=[
+ {name:'6–8',min:6,limit:30},{name:'9–12',min:9,limit:45},
+ {name:'13–15',min:13,limit:60},{name:'16–17',min:16,limit:90},
+ {name:'18+',min:18,limit:null}];
+// [title, topic, minimum age, maximum age]
+const POSTS=[
+ ['🐘 Animal sounds game','Play',6,8],['✂️ Paper craft for beginners','Create',6,12],
+ ['🌍 Why do we have seasons?','Learn',6,12],['🧪 Balloon science experiment','Learn',9,15],
+ ['💃 Learn a dance step','Move',9,17],['🔐 Spot a fake message','Safety',9,17],
+ ['🍝 10-minute pasta','Life skills',13,99],['📚 Plan your exam week','Study',13,17],
+ ['🧭 Careers after school','Future',16,99],['💰 First budget basics','Life skills',16,99],
+ ['🗳️ Voting and civic duties','World',18,99]];
+const COLORS={Play:'#f59e0b',Create:'#ec4899',Learn:'#3b82f6',Move:'#8b5cf6',Safety:'#ef4444'};
+const $=id=>document.getElementById(id);
+const mem={};
+const store={
+ get(k){try{return localStorage.getItem(k)??mem[k]??null}catch{return mem[k]??null}},
+ set(k,v){mem[k]=String(v);try{localStorage.setItem(k,v)}catch{}}
+};
+async function hash(t){
+ if(!window.crypto?.subtle)return 'plain:'+t;
+ const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));
+ return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+function ageFrom(v){
+ const d=new Date(v+'T00:00'),n=new Date();
+ let a=n.getFullYear()-d.getFullYear();
+ if(n<new Date(n.getFullYear(),d.getMonth(),d.getDate()))a--;
+ return a;
+}
+const age=()=>ageFrom(store.get('g-dob'));
+const band=()=>[...BANDS].reverse().find(b=>age()>=b.min);
+const today=k=>k+'-'+new Date().toDateString();
+const used=()=>Number(store.get(today('used'))||0);
+const limit=()=>band().limit&&band().limit+Number(store.get(today('extra'))||0);
+let timer;
+function show(id){
+ clearInterval(timer);$('msg').textContent='';
+ document.querySelectorAll('section').forEach(s=>s.hidden=s.id!==id);
+ document.querySelectorAll('input').forEach(i=>i.value='');
+ if(id==='login')$('who').textContent='Enter the password for band '+band().name+'.';
+}
+const say=t=>$('msg').textContent=t;
+const inputs=BANDS.map(b=>Object.assign(document.createElement('input'),
+ {type:'password',placeholder:'Password for '+b.name,autocomplete:'new-password'}));
+$('fields').replaceChildren(...inputs);
+const start=()=>show(!store.get('g-pin')?'setup':!store.get('g-dob')?'ageStep':'login');
+
+$('save').onclick=async()=>{
+ const all=[$('pin').value,...inputs.map(i=>i.value)];
+ if(all.some(v=>v.length<4))return say('Every field needs at least 4 characters.');
+ if(new Set(all).size<all.length)return say('PIN and passwords must all be different.');
+ const h=await Promise.all(all.map(hash));
+ BANDS.forEach((b,i)=>store.set('g-pass-'+b.name,h[i+1]));
+ store.set('g-pin',h[0]);start();
+};
+$('next').onclick=()=>{
+ const v=$('dob').value,a=ageFrom(v);
+ if(!(a>=6&&a<120))return say('Enter a valid date of birth (age 6 or above).');
+ store.set('g-dob',v);show('login');
+};
+$('open').onclick=async()=>{
+ if(await hash($('pass').value)!==store.get('g-pass-'+band().name))return say('Wrong password.');
+ show('feedStep');
+ $('title').textContent='Your feed · '+band().name;
+ const nx=BANDS.find(b=>b.min>age());
+ $('grow').textContent=nx?'🌱 New things unlock when you turn '+nx.min+'.':'';
+ $('feed').replaceChildren(...POSTS.filter(p=>age()>=p[2]&&age()<=p[3]).map(([t,topic])=>{
+  const el=document.createElement('div');el.className='post';
+  el.style.setProperty('--c',COLORS[topic]||'#0f766e');
+  el.append(Object.assign(document.createElement('b'),{textContent:t}),
+   Object.assign(document.createElement('small'),{textContent:topic+' · picked for '+band().name}));
+  return el;
+ }),Object.assign(document.createElement('div'),{className:'done',textContent:"✅ You're all caught up. No endless scrolling."}));
+ tick(0);
+ timer=setInterval(()=>{if(!document.hidden)tick(1/60)},1000);
+};
+function tick(m){
+ const u=used()+m;store.set(today('used'),u);
+ const L=limit();
+ $('bar').hidden=$('skip').hidden=!L;
+ if(!L){$('time').textContent='No time limit';return}
+ $('bar').max=L;$('bar').value=u;
+ $('time').textContent=Math.min(Math.floor(u),L)+' of '+L+' min today'+(u>=L-5&&u<L?' · almost time to stop':'');
+ if(u>=L){
+  clearInterval(timer);$('skip').hidden=true;
+  $('feed').replaceChildren(Object.assign(document.createElement('div'),{className:'done',textContent:"🌙 That's all for today. Go play, read or rest!"}));
+ }
+}
+$('skip').onclick=()=>tick(10);
+$('out').onclick=()=>show('login');
+$('back').onclick=()=>show('login');
+document.querySelector('[data-parent]').onclick=async()=>{
+ const p=prompt('Parent PIN');if(p===null)return;
+ if(await hash(p)!==store.get('g-pin'))return say('Wrong PIN.');
+ show('parent');report();
+};
+function report(){$('report').textContent='Band '+band().name+' · used today: '+Math.floor(used())+' min'+(limit()?' of '+limit():'')}
+$('extra').onclick=()=>{store.set(today('extra'),Number(store.get(today('extra'))||0)+15);report()};
+$('redob').onclick=()=>{store.set('g-dob','');show('ageStep')};
+start();
+</script>
+</body>
+</html>
